@@ -1,0 +1,74 @@
+"""Pydantic schemas for Task objects and schema exposure helper."""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import List, Optional
+from uuid import UUID
+from pydantic import BaseModel, Field
+
+STATUS_VALUES = ["pending", "in_progress", "completed", "cancelled", "on_hold"]
+PRIORITY_VALUES = ["low", "medium", "high", "urgent"]
+
+class TaskBase(BaseModel):
+    title: str = Field(..., max_length=255, description="Short task title")
+    description: Optional[str] = Field(None, description="Detailed description")
+    status: str = Field(
+        "pending",
+        description="Current status of the task",
+        examples=["pending"],
+    )
+    priority: str = Field(
+        "medium",
+        description="Priority level",
+        examples=["medium"],
+    )
+    due_date: Optional[datetime] = Field(
+        None, description="Due date (ISO 8601 with timezone)"
+    )
+    assigned_to: Optional[str] = Field(
+        None, description="Assignee username or identifier"
+    )
+    tags: Optional[List[str]] = Field(
+        None, description="List of tags categorizing the task"
+    )
+
+    # Basic validation could be added later (custom validators) for status/priority
+
+class TaskCreate(TaskBase):
+    pass
+
+class TaskRead(TaskBase):
+    id: UUID = Field(..., description="Unique task identifier")
+    created_at: datetime = Field(..., description="Creation timestamp")
+    updated_at: datetime = Field(..., description="Last update timestamp")
+
+class TaskSchemaResponse(BaseModel):
+    description: str
+    task_create_schema: dict
+    status_values: List[str]
+    priority_values: List[str]
+
+
+class TaskSummaryResponse(BaseModel):
+    total_tasks: int
+    status_counts: dict
+    priority_counts: dict
+    with_due_date: int
+    overdue: int
+    earliest_created_at: Optional[datetime] = None
+    latest_created_at: Optional[datetime] = None
+
+
+def get_task_create_json_schema() -> dict:
+    """Return the JSON Schema for TaskCreate model."""
+    return TaskCreate.model_json_schema()
+
+__all__ = [
+    "TaskCreate",
+    "TaskRead",
+    "TaskSchemaResponse",
+    "TaskSummaryResponse",
+    "get_task_create_json_schema",
+    "STATUS_VALUES",
+    "PRIORITY_VALUES",
+]

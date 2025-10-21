@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: task_user
       POSTGRES_PASSWORD: task_password
     ports:
-      - "5432:5432"
+      - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d/
@@ -18,6 +18,22 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  app:
+    build: .
+    container_name: task_manager_app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TASK_DB_HOST: postgres
+      TASK_DB_PORT: 5432
+      TASK_DB_NAME: task_manager
+      TASK_DB_USER: task_user
+      TASK_DB_PASSWORD: task_password
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 volumes:
   postgres_data:

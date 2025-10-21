@@ -1,1 +1,6 @@
 mcp==1.18.0
+fastapi==0.115.0
+uvicorn==0.31.1
+sqlalchemy==2.0.34
+psycopg[binary]==3.1.18
+python-dotenv==1.0.1

@@ -1,73 +1,89 @@
-# mcp-ai-powered-data-injection
+# MCP AI-Powered Data Injection
 
-Minimal Model Context Protocol (MCP) Server for AI-Powered Data Injection
+Minimal FastAPI service exposing MCP-style REST endpoints for inserting and summarizing task data into PostgreSQL. Built for AI agent experimentation.
 
-## Getting Started
+## Capabilities (Now)
 
-### Prerequisites
+- Exposes task creation JSON Schema (GET /mcp/schema/tasks)
+- Bulk insert tasks (POST /mcp/tasks) with status/priority validation
+- Aggregate summary (GET /mcp/tasks/summary)
+- Help/metadata (GET /mcp/help)
+- Health check (GET /mcp/health)
 
-- Docker and Docker Compose
-- Python 3.10 or higher
-- pip (Python package manager)
-
-### Quick Start
-
-1. **Clone the repository**
-
-   ```bash
-   git clone <repository-url>
-   cd mcp-ai-powered-data-injection
-   ```
-
-2. **Start the PostgreSQL database**
-
-   ```bash
-   docker-compose up -d
-   ```
-
-   This will start a PostgreSQL database with the task manager schema initialized.
-
-3. **Set up Python virtual environment**
-
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate  # On macOS/Linux
-   # or
-   # .venv\Scripts\activate     # On Windows
-   ```
-
-4. **Install dependencies**
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-5. **Verify database is running**
-   ```bash
-   docker-compose ps
-   ```
-   You should see the `task_manager_db` container running and healthy.
-
-### Database Connection
-
-The PostgreSQL database will be available at:
-
-- **Host**: localhost
-- **Port**: 5432
-- **Database**: task_manager
-- **Username**: task_user
-- **Password**: task_password
-
-### Stopping the Application
-
-To stop the database:
+## Fast Start (Docker Only)
 
 ```bash
-docker-compose down
+git clone <repo-url>
+cd mcp-ai-powered-data-injection
+docker-compose up -d --build
+# Wait for postgres healthy then app available at http://localhost:8000
 ```
 
-To stop and remove all data:
+Check health:
 
 ```bash
-docker-compose down -v
+curl -s localhost:8000/mcp/health
 ```
+
+## Endpoints Cheat Sheet
+
+| Method | Path               | Purpose                     |
+| ------ | ------------------ | --------------------------- |
+| GET    | /mcp/health        | Service status              |
+| GET    | /mcp/schema/tasks  | JSON Schema + allowed enums |
+| POST   | /mcp/tasks         | Bulk create tasks (array)   |
+| GET    | /mcp/tasks/summary | Aggregated counts & stats   |
+| GET    | /mcp/help          | Self-describing metadata    |
+
+### Example Insert
+
+```bash
+curl -X POST localhost:8000/mcp/tasks \
+  -H 'Content-Type: application/json' \
+  -d '[{"title":"Example","status":"pending","priority":"medium"}]'
+```
+
+### Example Summary
+
+```bash
+curl -s localhost:8000/mcp/tasks/summary | jq
+```
+
+## Local Dev (Optional, without Docker app container)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+docker-compose up -d postgres   # if only DB needed
+uvicorn app.main:app --reload
+```
+
+Adjust DB via env (defaults align with compose app service):
+
+```
+TASK_DB_HOST=localhost
+TASK_DB_PORT=5433
+TASK_DB_NAME=task_manager
+TASK_DB_USER=task_user
+TASK_DB_PASSWORD=task_password
+```
+
+## Stopping
+
+```bash
+docker-compose down            # keep data
+docker-compose down -v         # delete data volume
+```
+
+## Next Planned Enhancements
+
+1. Automated realistic task generation (1000 items)
+2. Logging & request IDs
+3. Test suite (pytest) & benchmark script
+
+## Tech Stack
+
+FastAPI, SQLAlchemy 2.x, psycopg3, PostgreSQL 15, Docker Compose.
+
+KISS Principles: few dependencies, explicit endpoints, minimal layers, env-driven config.
