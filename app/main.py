@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.schemas import (
     get_task_create_json_schema,
-    TaskSchemaResponse,
     STATUS_VALUES,
     PRIORITY_VALUES,
     TaskCreate,
@@ -30,19 +29,20 @@ app = FastAPI(title="MCP Task Data Injection Server", version="0.1.0")
 def health():
     return {"status": "ok"}
 
-@app.get("/mcp/schema/tasks", response_model=TaskSchemaResponse)
+@app.get("/mcp/schema/tasks")
 def get_task_schema():
-    """Return JSON Schema for task creation plus enumerations.
+    """Return pure JSON Schema for TaskCreate with embedded enums and x-meta section.
 
-    Provides agent with precise field definitions for insertion.
+    Flattened per KISS principle: agents consume directly; supplementary metadata under x-meta.
     """
     schema = get_task_create_json_schema()
-    return TaskSchemaResponse(
-        description="Schema for creating Task records. Use status and priority values shown.",
-        task_create_schema=schema,
-        status_values=STATUS_VALUES,
-        priority_values=PRIORITY_VALUES,
-    )
+    # Attach meta extension
+    schema["x-meta"] = {
+        "description": "Schema for creating Task records.",
+        "status_values": STATUS_VALUES,
+        "priority_values": PRIORITY_VALUES,
+    }
+    return schema
 
 @app.post("/mcp/tasks")
 def insert_tasks(tasks: List[TaskCreate], db: Session = Depends(get_db)):
@@ -139,7 +139,7 @@ def help_endpoint():
     return {
         "endpoints": {
             "/mcp/health": "Service health check.",
-            "/mcp/schema/tasks": "Retrieve JSON schema and allowed enumerations for tasks.",
+            "/mcp/schema/tasks": "Retrieve flattened JSON Schema (with enum + x-meta).",
             "/mcp/tasks": {
                 "method": "POST",
                 "description": "Bulk insert tasks (array of TaskCreate objects).",
@@ -148,12 +148,46 @@ def help_endpoint():
             },
             "/mcp/tasks/summary": "Aggregate statistics about tasks (counts by status/priority, overdue, etc.)",
             "/mcp/help": "This help description of endpoints.",
+            "/mcp/tasks/generate": {
+                "method": "POST",
+                "description": "Deterministically generate and insert N synthetic tasks (count <= 1000).",
+                "request_model": "GenerationRequest{count:int,tags?:string[]}",
+                "response_model": "GenerationResponse",
+            },
         },
         "notes": [
             "All timestamps should be ISO 8601 with timezone (e.g., 2025-10-21T12:34:56Z).",
             "status must be one of: " + ", ".join(STATUS_VALUES),
             "priority must be one of: " + ", ".join(PRIORITY_VALUES),
+            "JSON Schema now embeds enum constraints for 'status' and 'priority'.",
             "Batch insertion aborts the entire batch on the first error.",
+        ],
+        "workflow": [
+            "1. GET /mcp/schema/tasks -> inspect fields, required, enums.",
+            "2. Generate or craft an array of diverse tasks (vary status, priority, due_date).",
+            "3. POST array to /mcp/tasks.",
+            "4. GET /mcp/tasks/summary to verify counts and distributions.",
+            "5. (Optional) Use /mcp/tasks/generate for deterministic bulk generation.",
+        ],
+        "sample_post_min": [
+            {
+                "title": "Example Task A",
+                "description": "Short example.",
+                "status": "pending",
+                "priority": "medium",
+                "due_date": "2025-11-01T10:00:00Z",
+                "assigned_to": "agent.user",
+                "tags": ["example", "agent"]
+            },
+            {
+                "title": "Example Task B",
+                "description": "Another example.",
+                "status": "in_progress",
+                "priority": "high",
+                "due_date": "2025-10-15T09:00:00Z",
+                "assigned_to": "agent.user",
+                "tags": ["example", "variety"]
+            }
         ],
     }
 

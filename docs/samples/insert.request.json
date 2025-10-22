@@ -1,0 +1,20 @@
+[
+  {
+    "title": "Baseline sample task A",
+    "description": "Baseline capture A",
+    "status": "pending",
+    "priority": "low",
+    "due_date": "2025-11-01T10:00:00Z",
+    "assigned_to": "baseline.bot",
+    "tags": ["baseline","sample"]
+  },
+  {
+    "title": "Baseline sample task B",
+    "description": "Baseline capture B",
+    "status": "in_progress",
+    "priority": "high",
+    "due_date": "2024-10-01T10:00:00Z",
+    "assigned_to": "baseline.bot",
+    "tags": ["baseline","overdue"]
+  }
+]

@@ -45,11 +45,13 @@ class TaskRead(TaskBase):
     created_at: datetime = Field(..., description="Creation timestamp")
     updated_at: datetime = Field(..., description="Last update timestamp")
 
-class TaskSchemaResponse(BaseModel):
-    description: str
-    task_create_schema: dict
-    status_values: List[str]
-    priority_values: List[str]
+"""Flattened schema response will no longer use TaskSchemaResponse wrapper.
+
+We keep the model here commented (or could remove entirely) for future reference if
+we decide to reintroduce a structured envelope. For now, pure JSON Schema is served.
+"""
+
+# (Wrapper removed per flatten decision.)
 
 
 class TaskSummaryResponse(BaseModel):
@@ -82,12 +84,23 @@ class GenerationResponse(BaseModel):
 
 def get_task_create_json_schema() -> dict:
     """Return the JSON Schema for TaskCreate model."""
-    return TaskCreate.model_json_schema()
+    schema = TaskCreate.model_json_schema()
+    # Inject enum constraints so validation can rely solely on the schema.
+    try:
+        props = schema.get("properties", {})
+        if "status" in props:
+            props["status"]["enum"] = STATUS_VALUES
+        if "priority" in props:
+            props["priority"]["enum"] = PRIORITY_VALUES
+    except Exception:
+        # KISS: silently ignore unexpected structure
+        pass
+    return schema
 
 __all__ = [
     "TaskCreate",
     "TaskRead",
-    "TaskSchemaResponse",
+    # Wrapper removed: "TaskSchemaResponse",
     "TaskSummaryResponse",
     "get_task_create_json_schema",
     "STATUS_VALUES",
