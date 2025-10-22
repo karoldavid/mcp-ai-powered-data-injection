@@ -9,6 +9,9 @@ from pydantic import BaseModel, Field
 STATUS_VALUES = ["pending", "in_progress", "completed", "cancelled", "on_hold"]
 PRIORITY_VALUES = ["low", "medium", "high", "urgent"]
 
+# Maximum allowed generated tasks in a single generation request (safety guard)
+MAX_GENERATE_COUNT = 1000
+
 class TaskBase(BaseModel):
     title: str = Field(..., max_length=255, description="Short task title")
     description: Optional[str] = Field(None, description="Detailed description")
@@ -59,6 +62,24 @@ class TaskSummaryResponse(BaseModel):
     latest_created_at: Optional[datetime] = None
 
 
+class GenerationRequest(BaseModel):
+    """Request body for deterministic task generation.
+
+    Keeping minimal (count + optional tags) per KISS. Future expansion could add mode or seed.
+    """
+    count: int = Field(50, ge=1, le=MAX_GENERATE_COUNT, description="Number of synthetic tasks to generate (1-1000). Default 50.")
+    tags: Optional[List[str]] = Field(None, description="Optional tags applied uniformly to all generated tasks.")
+
+
+class GenerationResponse(BaseModel):
+    """Response after generating and inserting synthetic tasks."""
+    requested_count: int
+    inserted_count: int
+    sample_ids: List[str] = Field(default_factory=list, description="Sample of generated task IDs (first few).")
+    status_distribution: dict
+    priority_distribution: dict
+
+
 def get_task_create_json_schema() -> dict:
     """Return the JSON Schema for TaskCreate model."""
     return TaskCreate.model_json_schema()
@@ -71,4 +92,7 @@ __all__ = [
     "get_task_create_json_schema",
     "STATUS_VALUES",
     "PRIORITY_VALUES",
+    "MAX_GENERATE_COUNT",
+    "GenerationRequest",
+    "GenerationResponse",
 ]

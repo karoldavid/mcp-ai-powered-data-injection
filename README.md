@@ -4,11 +4,12 @@ Minimal FastAPI service exposing MCP-style REST endpoints for inserting and summ
 
 ## Capabilities (Now)
 
-- Exposes task creation JSON Schema (GET /mcp/schema/tasks)
-- Bulk insert tasks (POST /mcp/tasks) with status/priority validation
-- Aggregate summary (GET /mcp/tasks/summary)
-- Help/metadata (GET /mcp/help)
 - Health check (GET /mcp/health)
+- Task schema exposure (GET /mcp/schema/tasks)
+- Bulk insert tasks (POST /mcp/tasks)
+- Deterministic synthetic generation (POST /mcp/tasks/generate)
+- Aggregate summary (GET /mcp/tasks/summary)
+- Help / endpoint metadata (GET /mcp/help)
 
 ## Fast Start (Docker Only)
 
@@ -27,13 +28,14 @@ curl -s localhost:8000/mcp/health
 
 ## Endpoints Cheat Sheet
 
-| Method | Path               | Purpose                     |
-| ------ | ------------------ | --------------------------- |
-| GET    | /mcp/health        | Service status              |
-| GET    | /mcp/schema/tasks  | JSON Schema + allowed enums |
-| POST   | /mcp/tasks         | Bulk create tasks (array)   |
-| GET    | /mcp/tasks/summary | Aggregated counts & stats   |
-| GET    | /mcp/help          | Self-describing metadata    |
+| Method | Path                | Purpose                       |
+| ------ | ------------------- | ----------------------------- |
+| GET    | /mcp/health         | Service status                |
+| GET    | /mcp/schema/tasks   | JSON Schema + allowed enums   |
+| POST   | /mcp/tasks          | Bulk create tasks (array)     |
+| POST   | /mcp/tasks/generate | Deterministic synthetic tasks |
+| GET    | /mcp/tasks/summary  | Aggregated counts & stats     |
+| GET    | /mcp/help           | Self-describing metadata      |
 
 ### Example Insert
 
@@ -44,6 +46,28 @@ curl -X POST localhost:8000/mcp/tasks \
 ```
 
 ### Example Summary
+
+### Example Deterministic Generation (defaults to 50 tasks)
+
+```bash
+curl -s -X POST localhost:8000/mcp/tasks/generate \
+  -H 'Content-Type: application/json' \
+  -d '{}' | jq
+```
+
+Custom count + tags:
+
+```bash
+curl -s -X POST localhost:8000/mcp/tasks/generate \
+  -H 'Content-Type: application/json' \
+  -d '{"count":15, "tags":["synthetic","demo"]}' | jq
+```
+
+Then re-check summary:
+
+```bash
+curl -s localhost:8000/mcp/tasks/summary | jq
+```
 
 ```bash
 curl -s localhost:8000/mcp/tasks/summary | jq
@@ -78,9 +102,11 @@ docker-compose down -v         # delete data volume
 
 ## Next Planned Enhancements
 
-1. Automated realistic task generation (1000 items)
-2. Logging & request IDs
-3. Test suite (pytest) & benchmark script
+1. Random / seeded generation mode (optional randomness)
+2. AI agent integration workflow & prompt examples
+3. Logging & request IDs
+4. Test suite (pytest) & lightweight performance check
+5. Documentation of 1000-record insertion run
 
 ## Tech Stack
 

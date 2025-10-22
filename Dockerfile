@@ -21,4 +21,4 @@ ENV TASK_DB_HOST=postgres \
     TASK_DB_USER=task_user \
     TASK_DB_PASSWORD=task_password
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]

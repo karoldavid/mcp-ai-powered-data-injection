@@ -15,9 +15,13 @@ from app.schemas import (
     PRIORITY_VALUES,
     TaskCreate,
     TaskSummaryResponse,
+    GenerationRequest,
+    GenerationResponse,
+    MAX_GENERATE_COUNT,
 )
 from app.database import get_db
 from app.models import Task
+from app.generation import build_deterministic_tasks
 from typing import List
 
 app = FastAPI(title="MCP Task Data Injection Server", version="0.1.0")
@@ -152,3 +156,63 @@ def help_endpoint():
             "Batch insertion aborts the entire batch on the first error.",
         ],
     }
+
+
+@app.post("/mcp/tasks/generate", response_model=GenerationResponse)
+def generate_tasks_ep(req: GenerationRequest, db: Session = Depends(get_db)):
+    """Generate deterministic synthetic tasks and insert them.
+
+    KISS: only deterministic mode for now. Uses direct ORM insertion (no reuse of /mcp/tasks JSON path).
+    """
+    if req.count > MAX_GENERATE_COUNT:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"count exceeds max {MAX_GENERATE_COUNT}")
+
+    task_creates = build_deterministic_tasks(req.count, base_tags=req.tags)
+    if not task_creates:
+        return GenerationResponse(
+            requested_count=req.count,
+            inserted_count=0,
+            sample_ids=[],
+            status_distribution={},
+            priority_distribution={},
+        )
+
+    task_objs = [
+        Task(
+            title=t.title,
+            description=t.description,
+            status=t.status,
+            priority=t.priority,
+            due_date=t.due_date,
+            assigned_to=t.assigned_to,
+            tags=t.tags,
+        )
+        for t in task_creates
+    ]
+
+    try:
+        db.add_all(task_objs)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Insertion failed: {e}")
+
+    # Refresh a few for IDs
+    for obj in task_objs[:10]:
+        db.refresh(obj)
+
+    # Distribution (we already know deterministic cycling but compute from objects for accuracy)
+    from collections import Counter
+
+    status_dist = Counter(o.status for o in task_objs)
+    priority_dist = Counter(o.priority for o in task_objs)
+
+    sample_ids = [str(o.id) for o in task_objs[:10] if o.id]
+
+    return GenerationResponse(
+        requested_count=req.count,
+        inserted_count=len(task_objs),
+        sample_ids=sample_ids,
+        status_distribution=dict(status_dist),
+        priority_distribution=dict(priority_dist),
+    )
