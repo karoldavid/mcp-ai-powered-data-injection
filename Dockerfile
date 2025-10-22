@@ -11,6 +11,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY mcp_server_http.py ./
 
 # Expose FastAPI port
 EXPOSE 8000

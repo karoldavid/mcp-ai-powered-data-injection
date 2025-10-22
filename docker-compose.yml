@@ -37,5 +37,19 @@ services:
     volumes:
       - ./app:/app/app
 
+  mcp:
+    build: .
+    container_name: task_mcp_server
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      MCP_API_BASE: http://app:8000
+    command: ["python", "mcp_server_http.py"]
+    volumes:
+      - ./:/app
+    # Expose no ports: communication will occur via stdio (Claude Desktop runs binary locally),
+    # but container helpful for local testing by attaching to logs.
+
 volumes:
   postgres_data:
