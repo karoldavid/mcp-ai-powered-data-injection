@@ -26,8 +26,37 @@ from typing import List
 app = FastAPI(title="MCP Task Data Injection Server", version="0.1.0")
 
 @app.get("/mcp/health")
-def health():
-    return {"status": "ok"}
+def health(db: Session = Depends(get_db)):
+    """Extended health endpoint.
+
+    Adds lightweight DB connectivity + basic counts. All sub-diagnostics are
+    best-effort; failures are surfaced but do not change top-level HTTP 200
+    (agents usually treat any reachable response as success). Downstream tools
+    can parse fields to decide degraded state.
+    """
+    from sqlalchemy import text
+    diagnostics = {}
+    try:
+        # Simple round-trip to DB; avoids full metadata reflection.
+        version_row = db.execute(text("SELECT version() AS version"))
+        version = version_row.scalar() or "unknown"
+        count_row = db.execute(text("SELECT COUNT(*) FROM tasks"))
+        task_count = count_row.scalar() or 0
+        diagnostics = {
+            "db": {
+                "connected": True,
+                "version": version.split()[:2],  # first two tokens (e.g., ['PostgreSQL', '15.4'])
+                "task_count": task_count,
+            }
+        }
+    except Exception as e:  # pragma: no cover - defensive path
+        diagnostics = {
+            "db": {
+                "connected": False,
+                "error": str(e),
+            }
+        }
+    return {"status": "ok", **diagnostics}
 
 @app.get("/mcp/schema/tasks")
 def get_task_schema():

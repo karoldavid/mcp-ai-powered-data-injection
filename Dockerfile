@@ -1,11 +1,14 @@
 # Build minimal image for FastAPI app
-FROM python:3.11-alpine
+FROM python:3.13-slim
 
 WORKDIR /app
 
-# Install system deps (if needed for psycopg binary it's usually fine; add build-essential if switching to source build)
+# Install system deps (use slim instead of alpine to ensure broader wheel availability for Python 3.13)
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+
+# Optional: uncomment if you later need build tooling (e.g., for packages without wheels)
+# RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

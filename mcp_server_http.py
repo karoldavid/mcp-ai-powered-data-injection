@@ -1,278 +1,259 @@
-"""Minimal HTTP-proxy Model Context Protocol (MCP) server.
+#!/usr/bin/env python3
+"""Model Context Protocol (MCP) server exposing task management API via tools.
 
-Initial increment exposes only two tools:
-  - ping        : simple health check returning {"status":"ok"}
-  - get_schema  : fetches /mcp/schema/tasks from the existing FastAPI service
+Implements a stdio MCP server that proxies FastAPI endpoints under /mcp/*.
+Tools provided:
+    * get_health    : GET /mcp/health (simple service ping)
+    * get_schema    : GET /mcp/schema/tasks
+    * insert_tasks  : POST /mcp/tasks (expects array of task objects)
+    * get_summary   : GET /mcp/tasks/summary
+    * get_help      : GET /mcp/help
 
-Design goals (incremental, KISS):
-  * Keep existing REST API fully curl-able (this server does NOT reimplement logic yet)
-  * Provide MCP tool discovery so an AI agent (e.g. Claude) can introspect schema
-  * Limit scope now; additional tools (insert_tasks, get_summary) will be added in next steps
+Environment variables (first found wins):
+    MCP_API_BASE -> Base URL for REST API (docker-compose sets to http://app:8000)
+    API_BASE     -> Legacy/alt name
 
-Run (example):
-  python mcp_server_http.py
+Defaults to "http://localhost:8000" for host development.
 
-Claude Desktop config snippet (adjust absolute path):
-  {
-    "mcpServers": {
-      "tasks": {
-        "command": "python",
-        "args": ["/ABS/PATH/TO/mcp_server_http.py"],
-        "env": {"MCP_API_BASE": "http://localhost:8000"}
-      }
-    }
-  }
-
-Environment variables:
-  MCP_API_BASE  (default: http://localhost:8000)  Base URL of existing FastAPI service.
-
-Future increments (already planned):
-  * insert_tasks tool (POST /mcp/tasks)
-  * get_summary tool (GET /mcp/tasks/summary)
-  * Optional generate_tasks tool (POST /mcp/tasks/generate)
-  * Structured JSON returns instead of plain TextContent.
+Notes:
+    * When run inside a container with no stdin client, the server will exit cleanly (code 0).
+    * Claude Desktop must spawn this script directly on the host for stdio communication; container usage is for experimentation/logs only.
 """
 
-from __future__ import annotations
-
-import os
-import json
 import asyncio
 import httpx
+import json
+import os
+import sys
+from typing import Any
 
-# Attempt to import official MCP Python library; provide graceful fallback if unavailable.
-try:  # pragma: no cover - defensive import
-  from mcp.server import Server
-  from mcp.server.stdio import stdio_server
-  from mcp.types import Tool, TextContent
-  HAVE_MCP_LIB = True
-except ImportError:  # Library not installed yet.
-  HAVE_MCP_LIB = False
+import anyio  # For ClosedResourceError handling during graceful shutdown
 
-  class Tool(dict):  # Minimal placeholder so list_tools return shape still JSON-serializable
-    def __init__(self, name: str, description: str, input_schema: dict):
-      super().__init__(name=name, description=description, input_schema=input_schema)
+from mcp.server import Server
+from mcp.server.stdio import stdio_server
+from mcp.types import Tool, TextContent
 
-  class TextContent(dict):  # Placeholder for MCP content structure
-    def __init__(self, type: str, text: str):  # noqa: A002 (matching original signature for clarity)
-      super().__init__(type=type, text=text)
+# Resolve API base preference order: MCP_API_BASE > API_BASE > default.
+API_BASE = os.getenv("MCP_API_BASE") or os.getenv("API_BASE") or "http://localhost:8000"
 
-  class Server:  # Extremely small stub to allow script execution & introspection
-    def __init__(self, name: str):
-      self.name = name
-
-    def list_tools(self):  # Decorator mimic
-      def decorator(func):
-        self._list_tools = func
-        return func
-      return decorator
-
-    def call_tool(self):  # Decorator mimic
-      def decorator(func):
-        self._call_tool = func
-        return func
-      return decorator
-
-  class _FallbackStdio:
-    async def __aenter__(self):
-      # Provide dummy reader/writer (None) to avoid crashes; agent integration will fail gracefully.
-      return None, None
-
-    async def __aexit__(self, exc_type, exc, tb):
-      return False
-
-  def stdio_server():  # Fallback returning async context manager object
-    return _FallbackStdio()
+app = Server("task-api")
 
 
-API_BASE = os.getenv("MCP_API_BASE", "http://localhost:8000")
-
-server = Server("task-mcp-http-proxy")
-
-
-@server.list_tools()
-async def list_tools():
-  """Advertise currently available tools to the MCP client.
-
-  Keeping schemas intentionally concise (KISS). For detailed per-field validation
-  agents can call get_schema first and derive required properties & enums.
-  """
-  return [
-    Tool(
-      name="ping",
-      description="Simple MCP server health check (internal only).",
-      input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    ),
-    Tool(
-      name="get_health",
-      description="Fetch application health from /mcp/health (alias of ping but via REST).",
-      input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    ),
-    Tool(
-      name="get_schema",
-      description="Fetch JSON schema for task creation from /mcp/schema/tasks.",
-      input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    ),
-    Tool(
-      name="get_summary",
-      description="Fetch task summary statistics from /mcp/tasks/summary.",
-      input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    ),
-    Tool(
-      name="insert_tasks",
-      description="Bulk insert tasks. Arguments: tasks -> array of TaskCreate objects (see get_schema).",
-      input_schema={
-        "type": "object",
-        "properties": {
-          "tasks": {
-            "type": "array",
-            "items": {"type": "object"},  # Detailed shape available via get_schema
-            "minItems": 1,
-          }
-        },
-        "required": ["tasks"],
-        "additionalProperties": False,
-      },
-    ),
-    Tool(
-      name="generate_tasks",
-      description="Deterministically generate and insert N synthetic tasks (count 1-1000). Args: count?, tags?",
-      input_schema={
-        "type": "object",
-        "properties": {
-          "count": {"type": "integer", "minimum": 1, "maximum": 1000},
-          "tags": {"type": "array", "items": {"type": "string"}},
-        },
-        "additionalProperties": False,
-      },
-    ),
-    Tool(
-      name="help",
-      description="Return help + endpoint descriptions (GET /mcp/help).",
-      input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-    ),
-  ]
+def log(message: str):
+    """Write log messages to stderr with unified prefix."""
+    print(f"[MCP] {message}", file=sys.stderr, flush=True)
 
 
-async def _pretty_text(resp: httpx.Response) -> str:
-    """Return formatted text (pretty JSON if applicable)."""
-    ctype = resp.headers.get("content-type", "")
-    if "application/json" in ctype:
+@app.list_tools()
+async def list_tools():  # noqa: D401
+    log("list_tools called")
+    return [
+        Tool(
+            name="get_health",
+            description="Simple health check (GET /mcp/health)",
+            inputSchema={"type": "object", "properties": {}, "required": []},
+        ),
+        Tool(
+            name="get_schema",
+            description="Get the JSON Schema for task creation (GET /mcp/schema/tasks)",
+            inputSchema={"type": "object", "properties": {}, "required": []},
+        ),
+        Tool(
+            name="insert_tasks",
+            description="Insert multiple tasks into the database (POST /mcp/tasks)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "description": "Array of task objects; call get_schema for field definitions.",
+                        "items": {"type": "object"},
+                    }
+                },
+                "required": ["tasks"],
+            },
+        ),
+        Tool(
+            name="get_summary",
+            description="Get summary statistics of tasks (GET /mcp/tasks/summary)",
+            inputSchema={"type": "object", "properties": {}, "required": []},
+        ),
+        Tool(
+            name="get_help",
+            description="Get API help documentation (GET /mcp/help)",
+            inputSchema={"type": "object", "properties": {}, "required": []},
+        ),
+        Tool(
+            name="generate_tasks",
+            description="Generate and insert deterministic synthetic tasks (POST /mcp/tasks/generate)",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000,
+                        "description": "Number of tasks to generate (1-1000). Default 50 if omitted.",
+                    },
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Optional tags applied to all generated tasks.",
+                    },
+                },
+                "required": [],
+            },
+        ),
+    ]
+
+
+def _format_json(data: Any) -> str:
+    """Return pretty JSON for dict/list, else pass through raw string."""
+    if isinstance(data, (dict, list)):
         try:
-            data = resp.json()
-            return json.dumps(data, ensure_ascii=False, indent=2)
+            return json.dumps(data, indent=2, sort_keys=True)
         except Exception:
-            return resp.text
-    return resp.text
+            return str(data)
+    return str(data)
 
 
-async def _http_get(path: str) -> TextContent:
-  """Helper to perform GET request to API_BASE + path and wrap response."""
-  async with httpx.AsyncClient(timeout=30.0) as client:
+@app.call_tool()
+async def call_tool(name: str, arguments: dict):  # noqa: D401
+    log(f"call_tool: {name} with args: {arguments}")
+
+    async with httpx.AsyncClient(
+        timeout=float(os.getenv("MCP_HTTP_TIMEOUT", "30"))
+    ) as client:
+        try:
+            if name == "get_health":
+                r = await client.get(f"{API_BASE}/mcp/health")
+                r.raise_for_status()
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            if name == "get_schema":
+                r = await client.get(f"{API_BASE}/mcp/schema/tasks")
+                r.raise_for_status()
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            if name == "insert_tasks":
+                tasks = arguments.get("tasks", [])
+                if not isinstance(tasks, list):
+                    return [
+                        TextContent(
+                            type="text", text="Error: 'tasks' must be an array."
+                        )
+                    ]
+                r = await client.post(
+                    f"{API_BASE}/mcp/tasks",
+                    json=tasks,
+                    headers={"Content-Type": "application/json"},
+                )
+                # FastAPI may return 400 with JSON body describing validation errors.
+                if r.status_code >= 400:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"HTTP {r.status_code}: {_format_json(r.json() if r.headers.get('content-type','').startswith('application/json') else r.text)}",
+                        )
+                    ]
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            if name == "get_summary":
+                r = await client.get(f"{API_BASE}/mcp/tasks/summary")
+                r.raise_for_status()
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            if name == "get_help":
+                r = await client.get(f"{API_BASE}/mcp/help")
+                r.raise_for_status()
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            if name == "generate_tasks":
+                # Build request body respecting defaults.
+                count = arguments.get("count")
+                tags = arguments.get("tags")
+                body = {}
+                if count is not None:
+                    try:
+                        body["count"] = int(count)
+                    except (TypeError, ValueError):
+                        return [
+                            TextContent(
+                                type="text", text="Error: 'count' must be an integer."
+                            )
+                        ]
+                if tags is not None:
+                    if not isinstance(tags, list) or not all(
+                        isinstance(t, str) for t in tags
+                    ):
+                        return [
+                            TextContent(
+                                type="text",
+                                text="Error: 'tags' must be an array of strings.",
+                            )
+                        ]
+                    body["tags"] = tags
+                r = await client.post(
+                    f"{API_BASE}/mcp/tasks/generate",
+                    json=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                if r.status_code >= 400:
+                    # Return raw error JSON/text.
+                    payload = (
+                        r.json()
+                        if r.headers.get("content-type", "").startswith(
+                            "application/json"
+                        )
+                        else r.text
+                    )
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"HTTP {r.status_code}: {_format_json(payload)}",
+                        )
+                    ]
+                return [TextContent(type="text", text=_format_json(r.json()))]
+
+            return [TextContent(type="text", text=f"Unknown tool: {name}")]
+
+        except httpx.HTTPError as e:  # Network / HTTP status issues
+            # Distinguish connection vs HTTP status errors for clearer guidance.
+            base_hint = "Check that FastAPI app is running (uvicorn) and MCP_API_BASE is correct."
+            hint = base_hint
+            if isinstance(e, httpx.ConnectError):
+                hint = f"Connection error to {API_BASE}. {base_hint}"
+            log(f"HTTP error: {e}")
+            return [TextContent(type="text", text=f"HTTP Error: {e}\nHint: {hint}")]
+        except Exception as e:  # Any other unexpected exceptions
+            log(f"Error: {e}")
+            return [TextContent(type="text", text=f"Error: {e}")]
+
+
+async def main():
+    log("Starting MCP server.run; needs_init_opts=True")
+    log(f"API_BASE={API_BASE}")
+    async with stdio_server() as (read_stream, write_stream):
+        log("Server running on stdio")
+        # Minimal initialization options; avoid unsupported keyword arguments.
+        try:
+            await app.run(
+                read_stream,
+                write_stream,
+                app.create_initialization_options(),
+            )
+        except* anyio.ClosedResourceError:
+            # This occurs when stdin closes (e.g., here-doc finishes) while an async
+            # tool response task is still attempting to write. Treat as normal EOF
+            # instead of surfacing an ExceptionGroup + exit code 1.
+            log("ClosedResourceError during shutdown (stdin closed) -> exiting cleanly")
+
+
+if __name__ == "__main__":
     try:
-      r = await client.get(f"{API_BASE}{path}")
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log("Server stopped")
     except Exception as e:
-      return TextContent(type="text", text=f"Network error GET {path}: {e}")
-  body = await _pretty_text(r)
-  if r.status_code >= 400:
-    return TextContent(type="text", text=f"HTTP {r.status_code} error on {path}:\n{body}")
-  return TextContent(type="text", text=body)
-
-
-async def _http_post(path: str, json_body: dict | list) -> TextContent:
-  """Helper to perform POST request and wrap response."""
-  async with httpx.AsyncClient(timeout=60.0) as client:
-    try:
-      r = await client.post(f"{API_BASE}{path}", json=json_body)
-    except Exception as e:
-      return TextContent(type="text", text=f"Network error POST {path}: {e}")
-  body = await _pretty_text(r)
-  if r.status_code >= 400:
-    return TextContent(type="text", text=f"HTTP {r.status_code} error on {path}:\n{body}")
-  return TextContent(type="text", text=body)
-
-
-@server.call_tool()
-async def call_tool(name: str, arguments: dict):  # noqa: D401 - MCP entrypoint
-    if not HAVE_MCP_LIB:
-        # Provide clear guidance to user/agent that full MCP functionality is not active.
-        if name == "ping":
-            return [TextContent(type="text", text=json.dumps({"status": "degraded", "detail": "MCP library missing"}))]
-        if name in ("get_health", "get_schema", "get_summary", "help", "insert_tasks", "generate_tasks"):
-            return [TextContent(type="text", text="MCP library not installed; tool unavailable.")]
-        return [TextContent(type="text", text="MCP library not installed; unknown tool.")]
-
-    if name == "ping":
-        return [TextContent(type="text", text=json.dumps({"status": "ok"}))]
-
-    if name == "get_health":
-        return [await _http_get("/mcp/health")]
-
-    if name == "get_schema":
-        return [await _http_get("/mcp/schema/tasks")]
-
-    if name == "get_summary":
-        return [await _http_get("/mcp/tasks/summary")]
-
-    if name == "help":
-        return [await _http_get("/mcp/help")]
-
-    if name == "insert_tasks":
-        tasks = arguments.get("tasks")
-        if not isinstance(tasks, list) or len(tasks) == 0:
-            return [TextContent(type="text", text="Validation error: 'tasks' must be a non-empty array.")]
-        # Optional lightweight field presence hints (do not hard fail missing optional keys)
-        for i, t in enumerate(tasks[:5]):  # sample first few for validation
-            if not isinstance(t, dict):
-                return [TextContent(type="text", text=f"Validation error: task index {i} is not an object.")]
-            if "title" not in t:
-                return [TextContent(type="text", text=f"Validation error: task index {i} missing 'title'.")]
-        return [await _http_post("/mcp/tasks", tasks)]
-
-    if name == "generate_tasks":
-        count = arguments.get("count")
-        tags = arguments.get("tags")
-        payload: dict = {}
-        if count is not None:
-            if not isinstance(count, int) or count < 1 or count > 1000:
-                return [TextContent(type="text", text="Validation error: 'count' must be int 1-1000.")]
-            payload["count"] = count
-        if tags is not None:
-            if not isinstance(tags, list) or not all(isinstance(x, str) for x in tags):
-                return [TextContent(type="text", text="Validation error: 'tags' must be array of strings.")]
-            payload["tags"] = tags
-        return [await _http_post("/mcp/tasks/generate", payload)]
-
-    # Unknown tool fallback
-    return [TextContent(type="text", text=f"Unknown tool: {name}")]
-
-
-async def main():  # pragma: no cover - runtime entry
-    async with stdio_server() as (reader, writer):
-        if HAVE_MCP_LIB and reader and writer:
-            # Determine if current Server.run expects initialization_options parameter.
-            import inspect
-            run_sig = inspect.signature(server.run)
-            params = list(run_sig.parameters.values())
-            needs_init_opts = any(p.name == "initialization_options" for p in params)
-            if needs_init_opts:
-                init_opts = {
-                    "serverName": "task-mcp-http-proxy",
-                    "description": "HTTP proxy MCP server exposing task management tools",
-                }
-                await server.run(reader, writer, initialization_options=init_opts)
-            else:  # Backward compatibility with older mcp versions
-                await server.run(reader, writer)
-            # If server.run returns (e.g., client disconnect), keep container alive for reconnect attempts.
-            print("[INFO] MCP server run() returned; entering idle keep-alive loop.")
-            while True:
-                await asyncio.sleep(300)
-        else:
-            # Degraded mode: inform via stderr & keep process alive until killed.
-            print("[WARN] MCP Python library not installed; server running in degraded stub mode.")
-            while True:
-                await asyncio.sleep(60)
-
-
-if __name__ == "__main__":  # pragma: no cover
-    asyncio.run(main())
+        log(f"Fatal error: {e}")
+        raise

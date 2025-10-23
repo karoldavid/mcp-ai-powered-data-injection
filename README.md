@@ -1,16 +1,13 @@
 # MCP AI-Powered Data Injection
 
-Minimal FastAPI service exposing MCP-style REST endpoints for inserting and summarizing task data into PostgreSQL. Built for AI agent experimentation.
+MCP server wrapping a FastAPI service for AI-powered data injection into PostgreSQL. Enables AI agents (like Claude) to understand schemas, insert test data, and validate results.
 
-## Capabilities (Now)
+## Capabilities
 
-- Health check (GET /mcp/health)
-- Task schema exposure (GET /mcp/schema/tasks)
-- Bulk insert tasks (POST /mcp/tasks)
-- Deterministic synthetic generation (POST /mcp/tasks/generate)
-- Aggregate summary (GET /mcp/tasks/summary)
-- Help / endpoint metadata (GET /mcp/help)
-- MCP stdio proxy server exposing these endpoints as Model Context Protocol tools (python `mcp_server_http.py`).
+- **Schema inspection** - Task table structure and validation rules
+- **Data insertion** - Bulk task creation and synthetic data generation
+- **Summary analytics** - Aggregate statistics and counts
+- **MCP integration** - Full Model Context Protocol support via stdio
 
 ## Fast Start (Docker Only)
 
@@ -28,6 +25,8 @@ Check health:
 ```bash
 curl -s localhost:8000/mcp/health
 ```
+
+> Important: The `mcp` service in Docker is for experimentation/logging only. Claude Desktop cannot connect to an MCP server that runs _inside_ a container via stdio; it spawns a local process and communicates through pipes. For Claude integration you must run `mcp_server_http.py` directly on your host (macOS) with `MCP_API_BASE` pointing to the Docker-exposed FastAPI (`http://localhost:8000`).
 
 ## Endpoints Cheat Sheet
 
@@ -73,17 +72,30 @@ Then re-check summary:
 curl -s localhost:8000/mcp/tasks/summary | jq
 ```
 
-```bash
-curl -s localhost:8000/mcp/tasks/summary | jq
-```
-
 ## Local Dev (Optional, without Docker app container)
 
-````bash
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-docker-compose up -d postgres   # if only DB needed
+```
+
+### Using Python 3.13 (Experimental Upgrade)
+
+If you have Python 3.13 installed (e.g. via Homebrew or pyenv), you can create an alternate virtual environment:
+
+```bash
+brew install python@3.13          # macOS (if not already installed)
+python3.13 -m venv .venv-py313
+source .venv-py313/bin/activate
+pip install -r requirements.txt
+python mcp_server_http.py
+```
+
+Update Claude config to point to `.venv-py313/bin/python` if you switch interpreters.
+
+Docker image now uses `python:3.13-slim` for better wheel support (vs alpine). If you encounter build issues for binary packages, ensure build tools are installed or fall back to `python:3.13-alpine` only when all dependencies provide musl wheels.
+docker-compose up -d postgres # if only DB needed
 uvicorn app.main:app --reload
 
 ### Run MCP proxy locally (outside docker)
@@ -91,19 +103,22 @@ uvicorn app.main:app --reload
 ```bash
 export MCP_API_BASE=http://localhost:8000
 python mcp_server_http.py
-````
+```
 
 ### Claude Desktop Integration
 
-Add to your Claude config file (e.g. `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS). Adjust absolute path to the script:
+Example Claude Desktop mcp server definition:
 
-```jsonc
+```json
 {
   "mcpServers": {
     "tasks": {
-      "command": "python",
-      "args": ["/ABS/PATH/TO/repo/mcp_server_http.py"],
-      "env": { "MCP_API_BASE": "http://localhost:8000" }
+      "command": "/Users/youruser/git/private/mcp-ai-powered-data-injection/scripts/run_mcp.sh",
+      "args": [],
+      "env": {
+        "MCP_API_BASE": "http://localhost:8000",
+        "MCP_HTTP_TIMEOUT": "30"
+      }
     }
   }
 }
@@ -130,43 +145,92 @@ On launch Claude will discover tools (`list_tools`), then you can ask it for e.g
 
 Arguments are validated lightly; for full field definitions call `get_schema` first.
 
+### Testing with MCP Client Script
+
+For development and testing, use the included `scripts/mcp_client.py` to interact with your MCP server directly:
+
+```bash
+# Ensure your environment is set up
+source .venv/bin/activate
+export MCP_API_BASE=http://localhost:8000
+
+# Start the MCP server in one terminal
+python mcp_server_http.py
+
+# In another terminal, test the client
+python scripts/mcp_client.py list                    # List available tools
+python scripts/mcp_client.py call get_health         # Check server health
+python scripts/mcp_client.py call get_summary        # Get task statistics
+
+# Insert tasks with JSON data
+python scripts/mcp_client.py call insert_tasks --data '[{"title":"Test Task","description":"Testing via client","status":"pending","priority":"high"}]'
+
+# Generate synthetic tasks
+python scripts/mcp_client.py call generate_tasks --data '{"count":5,"tags":["test","demo"]}'
+
+# Send raw JSON-RPC for advanced testing
+python scripts/mcp_client.py raw '{"jsonrpc":"2.0","id":99,"method":"tools/list"}'
 ```
+
+The client automatically handles MCP protocol initialization and pretty-prints responses, making it ideal for development workflow testing.
 
 Adjust DB via env (defaults align with compose app service):
 
 ```
-
 TASK_DB_HOST=localhost
 TASK_DB_PORT=5433
 TASK_DB_NAME=task_manager
 TASK_DB_USER=task_user
 TASK_DB_PASSWORD=task_password
-
-````
+```
 
 ## Stopping
 
 ```bash
 docker-compose down            # keep data
 docker-compose down -v         # delete data volume
-````
-
-## Next Planned Enhancements
-
-1. Random / seeded generation mode (optional randomness)
-2. AI agent integration workflow & prompt examples
-
-- Expand README with multi-turn usage transcripts
-
-3. Logging & request IDs
-4. Test suite (pytest) & lightweight performance check
-5. Documentation of 1000-record insertion run
-6. Optional JSON content type responses in MCP (structured return objects instead of plain text)
+```
 
 ## Tech Stack
 
 FastAPI, SQLAlchemy 2.x, psycopg3, PostgreSQL 15, Docker Compose.
 
-KISS Principles: few dependencies, explicit endpoints, minimal layers, env-driven config.
+## Security Note
 
-Security Note (Dev Environment): Database credentials are baked as environment variables for convenience. For production, move secrets to compose `.env` files or secret managers.
+Database credentials are baked as environment variables for convenience (Dev Environment). For production, move secrets to compose `.env` files or secret managers.
+
+## Troubleshooting Claude Desktop MCP Connection
+
+| Symptom                       | Likely Cause                             | Fix                                                                                                                               |
+| ----------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `spawn python ENOENT`         | `python` not on PATH in Claude's sandbox | Use absolute interpreter path (`which python3`) in config.                                                                        |
+| `ModuleNotFoundError: httpx`  | Virtualenv missing deps                  | Activate venv then `pip install -r requirements.txt`. Update config to point to venv python.                                      |
+| Initialize request times out  | Handshake blocked / server crashed early | Run script manually: `MCP_API_BASE=... python mcp_server_http.py` and verify `[DEBUG]` lines appear. Check stderr for exceptions. |
+| Tools return degraded message | `mcp` library missing                    | Confirm `pip show mcp` (version should match requirements).                                                                       |
+| Network error in tool output  | FastAPI container not reachable          | Ensure compose is up, port 8000 mapped, test with `curl localhost:8000/mcp/health`.                                               |
+| Wrong data inserted           | Payload shape invalid                    | Call `get_schema` first; ensure each task has `title`.                                                                            |
+
+### Minimal Manual Handshake Test
+
+You can simulate a client:
+
+```bash
+python mcp_server_http.py <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"manual","version":"1.0"}}}
+EOF
+```
+
+Expect an `initialize` result JSON. (Ctrl+C to stop server otherwise it idles.)
+
+### Recommended Local Setup Script
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+docker compose up -d --build app   # starts postgres + app
+export MCP_API_BASE=http://localhost:8000
+python mcp_server_http.py
+```
+
+If successful you will see `[DEBUG] API_BASE=http://localhost:8000` printed to stderr.
