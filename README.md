@@ -9,6 +9,15 @@ MCP server wrapping a FastAPI service for AI-powered data injection into Postgre
 - **Summary analytics** - Aggregate statistics and counts
 - **MCP integration** - Full Model Context Protocol support via stdio
 
+## 🤖 Claude Desktop Integration
+
+**Ready to use with Claude Desktop!** This project includes complete MCP server integration with documented setup and testing evidence.
+
+- **📋 Setup Guide**: See [`docs/claude_desktop_setup.md`](docs/claude_desktop_setup.md) for step-by-step Claude Desktop configuration
+- **✅ Integration Evidence**: See [`docs/claude_integration_evidence.md`](docs/claude_integration_evidence.md) for screenshots and test results of 1000+ task generation
+
+**Quick Test**: After setup, ask Claude: _"Use get_schema to show me the task structure, then generate 10 sample tasks"_
+
 ## Fast Start (Docker Only)
 
 ```bash
