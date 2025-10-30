@@ -4,19 +4,21 @@ MCP server wrapping a FastAPI service for AI-powered data injection into Postgre
 
 ## Capabilities
 
-- **Schema inspection** - Task table structure and validation rules
-- **Data insertion** - Bulk task creation and synthetic data generation
-- **Summary analytics** - Aggregate statistics and counts
-- **MCP integration** - Full Model Context Protocol support via stdio
+- **Schema inspection** – Task table structure and validation rules
+- **Data insertion** – Bulk task creation and synthetic data generation
+- **Summary analytics** – Aggregate statistics and counts
+- **MCP integration** – Full Model Context Protocol support via stdio
 
 ## 🤖 Claude Desktop Integration
 
-**Ready to use with Claude Desktop!** This project includes complete MCP server integration with documented setup and testing evidence.
+**Ready to use with Claude Desktop!**  
+This project includes complete MCP server integration with documented setup and testing evidence.
 
-- **📋 Setup Guide**: See [`docs/claude_desktop_setup.md`](docs/claude_desktop_setup.md) for step-by-step Claude Desktop configuration
-- **✅ Integration Evidence**: See [`docs/claude_integration_evidence.md`](docs/claude_integration_evidence.md) for screenshots and test results of 1000+ task generation
+- **📋 Setup Guide:** See [`docs/claude_desktop_setup.md`](docs/claude_desktop_setup.md) for step-by-step Claude Desktop configuration.
+- **✅ Integration Evidence:** See [`docs/claude_integration_evidence.md`](docs/claude_integration_evidence.md) for screenshots and test results of 1000+ task generation.
 
-**Quick Test**: After setup, ask Claude: _"Use get_schema to show me the task structure, then generate 10 sample tasks"_
+**Quick Test:**  
+After setup, ask Claude: _"Use get_schema to show me the task structure, then generate 10 sample tasks."_
 
 ## Fast Start (Docker Only)
 
@@ -35,19 +37,19 @@ Check health:
 curl -s localhost:8000/mcp/health
 ```
 
-> Important: The `mcp` service in Docker is for experimentation/logging only. Claude Desktop cannot connect to an MCP server that runs _inside_ a container via stdio; it spawns a local process and communicates through pipes. For Claude integration you must run `mcp_server_http.py` directly on your host (macOS) with `MCP_API_BASE` pointing to the Docker-exposed FastAPI (`http://localhost:8000`).
+> **Important:** The `mcp` service in Docker is for experimentation/logging only. Claude Desktop cannot connect to an MCP server that runs _inside_ a container via stdio; it spawns a local process and communicates through pipes. For Claude integration, you must run `mcp_server_http.py` directly on your host (macOS) with `MCP_API_BASE` pointing to the Docker-exposed FastAPI (`http://localhost:8000`).
 
 ## Endpoints Cheat Sheet
 
-| Method | Path                | Purpose                                                                 |
-| ------ | ------------------- | ----------------------------------------------------------------------- |
-| GET    | /mcp/health         | Service status                                                          |
-| GET    | /mcp/schema/tasks   | JSON Schema + allowed enums                                             |
-| POST   | /mcp/tasks          | Bulk create tasks (array)                                               |
-| POST   | /mcp/tasks/generate | Deterministic synthetic tasks                                           |
-| GET    | /mcp/tasks/summary  | Aggregated counts & stats                                               |
-| GET    | /mcp/help           | Self-describing metadata                                                |
-| STDIO  | MCP tools           | ping,get_health,get_schema,get_summary,insert_tasks,generate_tasks,help |
+| Method | Path                | Purpose                                                                       |
+| ------ | ------------------- | ----------------------------------------------------------------------------- |
+| GET    | /mcp/health         | Service status                                                                |
+| GET    | /mcp/schema/tasks   | JSON Schema + allowed enums                                                   |
+| POST   | /mcp/tasks          | Bulk create tasks (array)                                                     |
+| POST   | /mcp/tasks/generate | Deterministic synthetic tasks                                                 |
+| GET    | /mcp/tasks/summary  | Aggregated counts & stats                                                     |
+| GET    | /mcp/help           | Self-describing metadata                                                      |
+| STDIO  | MCP tools           | ping, get_health, get_schema, get_summary, insert_tasks, generate_tasks, help |
 
 ### Example Insert
 
@@ -58,6 +60,10 @@ curl -X POST localhost:8000/mcp/tasks \
 ```
 
 ### Example Summary
+
+```bash
+curl -s localhost:8000/mcp/tasks/summary | jq
+```
 
 ### Example Deterministic Generation (defaults to 50 tasks)
 
@@ -104,8 +110,11 @@ python mcp_server_http.py
 Update Claude config to point to `.venv-py313/bin/python` if you switch interpreters.
 
 Docker image now uses `python:3.13-slim` for better wheel support (vs alpine). If you encounter build issues for binary packages, ensure build tools are installed or fall back to `python:3.13-alpine` only when all dependencies provide musl wheels.
+
+```bash
 docker-compose up -d postgres # if only DB needed
 uvicorn app.main:app --reload
+```
 
 ### Run MCP proxy locally (outside docker)
 
@@ -116,7 +125,7 @@ python mcp_server_http.py
 
 ### Claude Desktop Integration
 
-Example Claude Desktop mcp server definition:
+Example Claude Desktop MCP server definition:
 
 ```json
 {
@@ -133,7 +142,7 @@ Example Claude Desktop mcp server definition:
 }
 ```
 
-On launch Claude will discover tools (`list_tools`), then you can ask it for e.g.:
+On launch, Claude will discover tools (`list_tools`), then you can ask it for e.g.:
 
 - "Call the generate_tasks MCP tool to create 10 tasks tagged demo"
 - "Insert these tasks via insert_tasks" (paste array)
@@ -185,7 +194,7 @@ The client automatically handles MCP protocol initialization and pretty-prints r
 
 Adjust DB via env (defaults align with compose app service):
 
-```
+```bash
 TASK_DB_HOST=localhost
 TASK_DB_PORT=5433
 TASK_DB_NAME=task_manager
@@ -242,4 +251,4 @@ export MCP_API_BASE=http://localhost:8000
 python mcp_server_http.py
 ```
 
-If successful you will see `[DEBUG] API_BASE=http://localhost:8000` printed to stderr.
+If successful, you will see `[DEBUG] API_BASE=http://localhost:8000` printed to stderr.
